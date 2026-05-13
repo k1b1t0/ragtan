@@ -1,7 +1,11 @@
 import requests
 import os
 import json
+import random
 from playwright.sync_api import sync_playwright, Playwright
+
+RESULT_FILENAME = "results.jsonl"
+NUMBER_OF_POSTS = 50
 
 def clean_post_url(url):
     if url and "&set=" in url:
@@ -38,8 +42,17 @@ def run(playwright: Playwright):
     # Data structures
     data_list = []
     fbid_set = set()
+    count = 0
 
-    while len(fbid_set) < 10:
+    # Old data
+    if os.path.exists(RESULT_FILENAME):
+        with open(RESULT_FILENAME, "r", encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    item = json.loads(line)
+                    fbid_set.add(item["id"])
+
+    while count < NUMBER_OF_POSTS:
         all_posts = page.get_by_role("link").filter(
             has=page.locator('img[data-imgperflogname="feedImage"]')
         )
@@ -61,25 +74,35 @@ def run(playwright: Playwright):
             fbid_set.add(fbid)
 
             img_url = img_locator.first.get_attribute("src")        
-            img_path = store_img(img_url, fbid)
+            # img_path = store_img(img_url, fbid)
             item = {
                 "id": fbid,
                 "url": url,
                 "image_url": img_url,
-                "image_path": img_path
             }
             data_list.append(item)
-            print(item)
-            
+            count += 1
+            print(f"Add item {count}: " + item["id"])
+
+            if (len(data_list) >= 10):
+                with open(RESULT_FILENAME, "a", encoding="utf-8") as f:
+                    for entry in data_list:
+                        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                    print("Added a batch")
+                    data_list = []
+                    
         page.bring_to_front()
         page.focus("body")
         if current_posts: 
             current_posts[-1].scroll_into_view_if_needed()
         page.mouse.wheel(0, 1000)
-        page.wait_for_timeout(3000)
+        wait_time = random.uniform(2000, 5000)
+        page.wait_for_timeout(wait_time)
     
-    with open("results.json", "w", encoding="utf-8") as f:
-        json.dump(data_list, f, ensure_ascii=False, indent=4)
+    with open(RESULT_FILENAME, "a", encoding="utf-8") as f:
+        for entry in data_list:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        print("Finished")
 
 with sync_playwright() as p:
     run(p)
