@@ -7,4 +7,5 @@ requires-python = ">=3.13"
 dependencies = [
     "easyocr>=1.7.2",
     "playwright>=1.59.0",
+    "requests>=2.34.0",
 ]
