@@ -10,3 +10,5 @@ wheels/
 .venv
 
 tan-quotes/
+
+results.json

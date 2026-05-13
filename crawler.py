@@ -26,47 +26,57 @@ def store_img(img_url, fbid):
     
 
 def run(playwright: Playwright):
+    # Connect to browser and page
     chromium = playwright.chromium
     browser = chromium.connect_over_cdp("http://localhost:9222")
-    
     context = browser.contexts[0]
     page = context.pages[0]
 
+    # Make dir for image storing
     os.makedirs("tan-quotes", exist_ok=True)
     
-    print("Current page: " + page.title())
-
-    all_posts = page.get_by_role("link").filter(
-        has=page.locator('img[data-imgperflogname="feedImage"]')
-    )
-    print(f"Found {all_posts.count()} posts")
-
+    # Data structures
     data_list = []
-    for post in all_posts.all()[:1]:
-        href = post.get_attribute("href")
-        if not href: continue
+    fbid_set = set()
 
-        url = clean_post_url(href)
+    while len(fbid_set) < 10:
+        all_posts = page.get_by_role("link").filter(
+            has=page.locator('img[data-imgperflogname="feedImage"]')
+        )
+        current_posts = all_posts.all()
+        print(f"Found {all_posts.count()} posts")
 
-        img_locator = post.locator('img[data-imgperflogname="feedImage"]')
-        if img_locator.count() < 1: continue
+        for post in current_posts:
+            href = post.get_attribute("href")
+            if not href: continue
+            img_locator = post.locator('img[data-imgperflogname="feedImage"]')
+            if img_locator.count() < 1: continue
+            url = clean_post_url(href)
+            if "?fbid=" in url:
+                fbid = url.split("?fbid=")[1]
+            else:
+                continue
+            if fbid in fbid_set: continue
+            
+            fbid_set.add(fbid)
 
-        img_url = img_locator.first.get_attribute("src")
-        
-        if "?fbid=" in url:
-            fbid = url.split("?fbid=")[1]
-        else:
-            continue
-
-        img_path = store_img(img_url, fbid)
-        item = {
-            "id": fbid,
-            "url": url,
-            "image_url": img_url,
-            "image_path": img_path
-        }
-        data_list.append(item)
-        print(item)
+            img_url = img_locator.first.get_attribute("src")        
+            img_path = store_img(img_url, fbid)
+            item = {
+                "id": fbid,
+                "url": url,
+                "image_url": img_url,
+                "image_path": img_path
+            }
+            data_list.append(item)
+            print(item)
+            
+        page.bring_to_front()
+        page.focus("body")
+        if current_posts: 
+            current_posts[-1].scroll_into_view_if_needed()
+        page.mouse.wheel(0, 1000)
+        page.wait_for_timeout(3000)
     
     with open("results.json", "w", encoding="utf-8") as f:
         json.dump(data_list, f, ensure_ascii=False, indent=4)
