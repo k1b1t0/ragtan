@@ -75,8 +75,8 @@ def clean_quote_from_raw_text(text: str) -> str:
     text = re.sub(r"\s+(thích|phản\s*hồi|trả\s*lời|like|reply)\s+\d+\s*(ngày|giờ|phút|tuần|năm|m|h|d|w|s).*$", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\s+\d+[dmhws]\b", "", text, flags=re.IGNORECASE)
     
-    # Strip standalone trailing action words
-    text = re.sub(r"\s+\b(id|like|reply|thích|phản\s*hồi|trả\s*lời|buồn|haha|love)\b.*$", "", text, flags=re.IGNORECASE)
+    # Strip standalone trailing action words (only English UI keywords to avoid false positives in Vietnamese)
+    text = re.sub(r"\s+\b(id|like|reply)\b.*$", "", text, flags=re.IGNORECASE)
     
     # Strip reply/nested counts suffixes
     text = re.sub(r"\s*Xem\s+(\d+|thêm)\s*(câu\s+)?(trả\s+lời|phản\s+hồi).*$", "", text, flags=re.IGNORECASE)
