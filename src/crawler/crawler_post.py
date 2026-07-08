@@ -7,9 +7,7 @@ from playwright.sync_api import sync_playwright, Playwright
 
 # Hang so
 NUMBER_OF_POSTS = 1
-DB_PATH = "data/tan_quotes.db"
-IMAGE_DIR = "data/raw_images"
-CDP_URL = "http://localhost:9222"
+from src.config import DB_PATH, IMAGE_DIR, CDP_URL
 
 # Thiet lap logging
 os.makedirs("data", exist_ok=True)
