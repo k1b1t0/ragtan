@@ -1,50 +1,47 @@
-import requests
 import os
 import json
 import random
+import logging
 from playwright.sync_api import sync_playwright, Playwright
 
+from src.downloader import download_and_store_image
+
+# Configuration settings
 RESULT_FILENAME = "results.jsonl"
 NUMBER_OF_POSTS = 50
+IMAGE_DIR = "data/raw_images"
 
-def clean_post_url(url):
+# Setup logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+)
+logger = logging.getLogger(__name__)
+
+
+def clean_post_url(url: str) -> str:
+    """Clean the post URL to remove set parameters."""
     if url and "&set=" in url:
         url = url.split("&set=")[0]
     return url
 
-def store_img(img_url, fbid):
-    if img_url:
-        try:
-            response = requests.get(img_url, timeout=10)
-            if response.status_code == 200:
-                file_name = f"post_{fbid}.jpg"
-                file_path = os.path.join("tan-quotes", file_name)
-                with open(file_path, "wb") as f:
-                    f.write(response.content)
-                print(f"Saved image {fbid}")
-                return file_path
-            else:
-                print(f"Error while downloading: Status code {response.status_code}")
-        except Exception as e:
-            print(f"Error: {e}")
-    
 
 def run(playwright: Playwright):
-    # Connect to browser and page
+    # Connect to browser page
     chromium = playwright.chromium
     browser = chromium.connect_over_cdp("http://localhost:9222")
     context = browser.contexts[0]
     page = context.pages[0]
 
-    # Make dir for image storing
-    os.makedirs("tan-quotes", exist_ok=True)
+    # Make directories for data storing
+    os.makedirs(IMAGE_DIR, exist_ok=True)
     
     # Data structures
     data_list = []
     fbid_set = set()
     count = 0
 
-    # Old data
+    # Load existing data
     if os.path.exists(RESULT_FILENAME):
         with open(RESULT_FILENAME, "r", encoding="utf-8") as f:
             for line in f:
@@ -57,24 +54,29 @@ def run(playwright: Playwright):
             has=page.locator('img[data-imgperflogname="feedImage"]')
         )
         current_posts = all_posts.all()
-        print(f"Found {all_posts.count()} posts")
+        logger.info(f"Found {len(current_posts)} posts on page")
 
         for post in current_posts:
             href = post.get_attribute("href")
-            if not href: continue
+            if not href:
+                continue
+            
             img_locator = post.locator('img[data-imgperflogname="feedImage"]')
-            if img_locator.count() < 1: continue
+            if img_locator.count() < 1:
+                continue
+                
             url = clean_post_url(href)
             if "?fbid=" in url:
                 fbid = url.split("?fbid=")[1]
             else:
                 continue
-            if fbid in fbid_set: continue
+                
+            if fbid in fbid_set:
+                continue
             
             fbid_set.add(fbid)
-
             img_url = img_locator.first.get_attribute("src")        
-            # img_path = store_img(img_url, fbid)
+            
             item = {
                 "id": fbid,
                 "url": url,
@@ -82,14 +84,14 @@ def run(playwright: Playwright):
             }
             data_list.append(item)
             count += 1
-            print(f"Add item {count}: " + item["id"])
+            logger.info(f"Added item {count}: {fbid}")
 
-            if (len(data_list) >= 10):
+            if len(data_list) >= 10:
                 with open(RESULT_FILENAME, "a", encoding="utf-8") as f:
                     for entry in data_list:
                         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-                    print("Added a batch")
-                    data_list = []
+                logger.info("Saved a batch of 10 items to results.jsonl")
+                data_list = []
                     
         page.bring_to_front()
         page.focus("body")
@@ -99,11 +101,15 @@ def run(playwright: Playwright):
         wait_time = random.uniform(2000, 5000)
         page.wait_for_timeout(wait_time)
     
-    with open(RESULT_FILENAME, "a", encoding="utf-8") as f:
-        for entry in data_list:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-        print("Finished")
-
-with sync_playwright() as p:
-    run(p)
+    if data_list:
+        with open(RESULT_FILENAME, "a", encoding="utf-8") as f:
+            for entry in data_list:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        logger.info("Saved final batch")
     
+    logger.info("Finished feed crawler run.")
+
+
+if __name__ == "__main__":
+    with sync_playwright() as p:
+        run(p)

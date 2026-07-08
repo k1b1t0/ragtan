@@ -1,71 +1,66 @@
-import requests
+import logging
 import os
-import json
-import random
-from playwright.sync_api import sync_playwright, Playwright, expect
-import re;
+import re
+from playwright.sync_api import sync_playwright, Playwright
 
-import sqlite3
+from src.database import init_db, insert_post
+from src.downloader import download_and_store_image
 
-NUMBER_OF_POSTS = 3
+# Configuration settings
+NUMBER_OF_POSTS = 1
+DB_PATH = "data/tan_quotes.db"
+IMAGE_DIR = "data/raw_images"
+CDP_URL = "http://localhost:9222"
 
-def getFbid(url: str):
+# Setup logging
+os.makedirs("data", exist_ok=True)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    handlers=[
+        logging.FileHandler("data/app.log"),
+        logging.StreamHandler()
+    ]
+)
+logger = logging.getLogger(__name__)
+
+
+def get_fbid(url: str) -> str | None:
+    """Extract FBID from url."""
     match = re.search(r"fbid=(\d+)", url)
     if match:
         fbid = match.group(1)
-        print(f"FBID found: {fbid}")
+        logger.info(f"FBID found: {fbid}")
         return fbid
-    
-def cleanAlt(alt: str):
+    return None
+
+
+def clean_alt(alt: str) -> str | None:
+    """Extract clean alt text from single quotes."""
     if not alt:
         return alt
     match = re.search(r"'(.*?)'", alt)
     if match:
-        clean_alt = match.group(1)
-        print(f"Clean alt extracted: {clean_alt}")
-        return clean_alt
+        cleaned = match.group(1)
+        logger.info(f"Clean alt extracted: {cleaned}")
+        return cleaned
     return alt
 
-def wait_for_image_change(page, old_src: str):
-    image = page.locator('img[data-visualcompletion="media-vc-image"]').first
-    while True:
-        try:
-            # Dùng timeout ngắn để tránh bị block 30s khi DOM đang cập nhật
-            current_src = image.get_attribute("src", timeout=500)
-            if current_src != old_src:
-                break
-        except Exception:
-            # Bỏ qua lỗi khi element chưa sẵn sàng hoặc bị detached
-            pass
-        page.wait_for_timeout(100)  # nghỉ 100ms rồi check lại, tránh spam
-
-def store_img(img_source, fbid):
-    if img_source:
-        try:
-            response = requests.get(img_source, timeout=10)
-            if response.status_code == 200:
-                file_name = f"{fbid}.jpg"
-                file_path = os.path.join("data/raw_images", file_name)
-                with open(file_path, "wb") as f:
-                    f.write(response.content)
-                print(f"Saved image {fbid}")
-                return file_path
-            else:
-                print(f"Error while downloading image: Status code {requests.status_codes}")
-        except Exception as e:
-            print(f"Error while storing image: {e}")
 
 def run(playwright: Playwright):
-    # Connect to browser
+    # Ensure raw images folder exists
+    os.makedirs(IMAGE_DIR, exist_ok=True)
+
+    # Initialize Browser connection
     chromium = playwright.chromium
-    browser = chromium.connect_over_cdp("http://localhost:9222")
+    browser = chromium.connect_over_cdp(CDP_URL)
     context = browser.contexts[0]
     page = context.pages[0]
 
-    # Dir for image
-    os.makedirs("data/raw_images", exist_ok=True)
+    # Initialize Database
+    conn = init_db(DB_PATH)
 
-    # Data structures
+    # Keep track of fbids processed in this run
     fbid_set = set()
     count = 0
 
@@ -77,41 +72,50 @@ def run(playwright: Playwright):
         except Exception:
             page.wait_for_timeout(200)
             continue
-        
-        if not img_source: continue
+
+        if not img_source:
+            continue
 
         url = page.url
-        fbid = getFbid(url)
-        if not fbid: continue
+        fbid = get_fbid(url)
+        if not fbid or fbid in fbid_set:
+            continue
 
-        # If already have fbid, continue
-        if fbid in fbid_set: continue
-
-        clean_alt = cleanAlt(raw_alt)
-        # Store the image
         fbid_set.add(fbid)
-        
-        store_img(img_source, fbid)
-        # Store in db
+        cleaned_alt = clean_alt(raw_alt)
 
-        print("=== ADDED ===")
-        print(raw_alt)
-        print(clean_alt)
-        print(img_source)
+        # Download and store image using downloader module
+        img_path = download_and_store_image(img_source, fbid, IMAGE_DIR)
+
+        # Insert or ignore post using database module
+        inserted = insert_post(conn, fbid, img_path, raw_alt, cleaned_alt)
+        if inserted:
+            logger.info(f"Successfully inserted new post: {fbid}")
+        else:
+            logger.info(f"Post {fbid} already exists or failed to insert.")
 
         count += 1
+        print(f"================================= ADD {count}")
 
+        # Navigate to the next post using ArrowRight key
         if count < NUMBER_OF_POSTS:
             page.keyboard.press("ArrowRight")
             old_img_source = img_source
             while True:
                 new_image = page.locator('img[data-visualcompletion="media-vc-image"]').first
                 new_img_source = new_image.get_attribute("src", timeout=1000)
-                if (new_img_source != old_img_source):
+                if new_img_source != old_img_source:
                     break
                 page.wait_for_timeout(3000)
 
-            
+    # Summary
+    cursor = conn.cursor()
+    cursor.execute("SELECT COUNT(*) FROM posts")
+    total_in_db = cursor.fetchone()[0]
+    print(f"Total: {total_in_db} images in DB")
+    conn.close()
 
-with sync_playwright() as p:
-    run(p)
+
+if __name__ == "__main__":
+    with sync_playwright() as p:
+        run(p)
