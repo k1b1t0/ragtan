@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright, Playwright
 
 # Hang so
 NUMBER_OF_POSTS = 1
-from src.config import DB_PATH, IMAGE_DIR, CDP_URL
+from ..config import DB_PATH, IMAGE_DIR, CDP_URL
 
 # Thiet lap logging
 os.makedirs("data", exist_ok=True)

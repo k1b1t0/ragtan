@@ -5,7 +5,7 @@ import logging
 import easyocr
 import torch
 
-from src.config import DB_PATH, IMAGE_DIR
+from ..config import DB_PATH, IMAGE_DIR
 
 # Thiet lap logging de theo doi qua trinh chay
 logging.basicConfig(
