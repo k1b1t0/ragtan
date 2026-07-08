@@ -46,6 +46,8 @@ async function sendMessage() {
     const typingIndicator = appendTypingIndicator();
     scrollToBottom();
 
+    const startTime = Date.now();
+
     try {
         // Gọi API backend chat
         const res = await fetch('/api/chat', {
@@ -60,10 +62,17 @@ async function sendMessage() {
 
         const data = await res.json();
         
+        // Tính toán độ trễ tối thiểu (1.5 giây) để tạo cảm giác tự nhiên
+        const elapsed = Date.now() - startTime;
+        const minDelay = 1500;
+        if (elapsed < minDelay) {
+            await new Promise(resolve => setTimeout(resolve, minDelay - elapsed));
+        }
+
         // Xóa hiệu ứng typing
         typingIndicator.remove();
 
-        // Tạo bubble của bot
+        // Tạo bubble của bot (chỉ hiển thị ảnh)
         appendBotResponse(data);
     } catch (err) {
         console.error(err);
@@ -103,12 +112,12 @@ function appendBotResponse(data) {
     const msgDiv = document.createElement('div');
     msgDiv.className = 'message bot';
     
-    let htmlContent = `<div class="message-bubble">${data.quote}</div>`;
+    let htmlContent = '';
     
-    // Nếu có ảnh chụp đính kèm (fbid hợp lệ)
+    // Nếu có ảnh chụp đính kèm (fbid hợp lệ), chỉ hiển thị ảnh, fbid và độ khớp
     if (data.fbid) {
         const scorePercentage = Math.round(data.score * 100);
-        htmlContent += `
+        htmlContent = `
             <div class="image-card" onclick="openLightbox('${data.image_url}')">
                 <img src="${data.image_url}" alt="Screenshot comment">
                 <div class="image-card-meta">
@@ -117,6 +126,8 @@ function appendBotResponse(data) {
                 </div>
             </div>
         `;
+    } else {
+        htmlContent = `<div class="message-bubble">${data.quote}</div>`;
     }
     
     htmlContent += `<span class="message-time">${getCurrentTime()}</span>`;
