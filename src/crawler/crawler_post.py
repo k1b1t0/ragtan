@@ -1,18 +1,17 @@
 import logging
 import os
 import re
+import sqlite3
+import requests
 from playwright.sync_api import sync_playwright, Playwright
 
-from src.database import init_db, insert_post
-from src.downloader import download_and_store_image
-
-# Configuration settings
+# Hang so
 NUMBER_OF_POSTS = 1
 DB_PATH = "data/tan_quotes.db"
 IMAGE_DIR = "data/raw_images"
 CDP_URL = "http://localhost:9222"
 
-# Setup logging
+# Thiet lap logging
 os.makedirs("data", exist_ok=True)
 logging.basicConfig(
     level=logging.INFO,
@@ -26,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 
 def get_fbid(url: str) -> str | None:
-    """Extract FBID from url."""
+    """Trich xuat FBID tu url."""
     match = re.search(r"fbid=(\d+)", url)
     if match:
         fbid = match.group(1)
@@ -36,7 +35,7 @@ def get_fbid(url: str) -> str | None:
 
 
 def clean_alt(alt: str) -> str | None:
-    """Extract clean alt text from single quotes."""
+    """Trich xuat alt text sach trong dau nhay don."""
     if not alt:
         return alt
     match = re.search(r"'(.*?)'", alt)
@@ -47,20 +46,61 @@ def clean_alt(alt: str) -> str | None:
     return alt
 
 
+def store_img(img_source: str, fbid: str, output_dir: str = IMAGE_DIR) -> str | None:
+    """Tai va luu anh vao o dia."""
+    if not img_source:
+        return None
+    try:
+        response = requests.get(img_source, timeout=10)
+        if response.status_code == 200:
+            file_name = f"{fbid}.jpg"
+            file_path = os.path.join(output_dir, file_name)
+            with open(file_path, "wb") as f:
+                f.write(response.content)
+            logger.info(f"Saved image {fbid} to {file_path}")
+            return file_path
+        else:
+            logger.error(f"Error downloading image: Status code {response.status_code}")
+    except Exception as e:
+        logger.exception(f"Error while storing image {fbid}: {e}")
+    return None
+
+
+def init_db(db_path: str) -> sqlite3.Connection:
+    """Khoi tao database va dam bao bang da ton tai."""
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS posts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fbid TEXT UNIQUE,
+            image_path TEXT,
+            raw_alt TEXT,
+            clean_alt TEXT,
+            raw_ocr TEXT,
+            clean_ocr TEXT,
+            status TEXT
+        )
+    """)
+    conn.commit()
+    return conn
+
+
 def run(playwright: Playwright):
-    # Ensure raw images folder exists
+    # Setup thu muc
     os.makedirs(IMAGE_DIR, exist_ok=True)
 
-    # Initialize Browser connection
+    # Khoi tao ket noi Browser
     chromium = playwright.chromium
     browser = chromium.connect_over_cdp(CDP_URL)
     context = browser.contexts[0]
     page = context.pages[0]
 
-    # Initialize Database
+    # Khoi tao Database
     conn = init_db(DB_PATH)
+    cursor = conn.cursor()
 
-    # Keep track of fbids processed in this run
+    # Cac tap hop/bien theo doi
     fbid_set = set()
     count = 0
 
@@ -84,20 +124,23 @@ def run(playwright: Playwright):
         fbid_set.add(fbid)
         cleaned_alt = clean_alt(raw_alt)
 
-        # Download and store image using downloader module
-        img_path = download_and_store_image(img_source, fbid, IMAGE_DIR)
+        # Tai va luu anh
+        img_path = store_img(img_source, fbid)
 
-        # Insert or ignore post using database module
-        inserted = insert_post(conn, fbid, img_path, raw_alt, cleaned_alt)
-        if inserted:
-            logger.info(f"Successfully inserted new post: {fbid}")
-        else:
-            logger.info(f"Post {fbid} already exists or failed to insert.")
+        # Luu vao DB
+        cursor.execute(
+            """
+            INSERT OR IGNORE INTO posts (fbid, image_path, raw_alt, clean_alt)
+            VALUES (?, ?, ?, ?)
+            """,
+            (fbid, img_path, raw_alt, cleaned_alt)
+        )
+        conn.commit()
 
         count += 1
         print(f"================================= ADD {count}")
 
-        # Navigate to the next post using ArrowRight key
+        # Di chuyen den bai viet tiep theo neu can them
         if count < NUMBER_OF_POSTS:
             page.keyboard.press("ArrowRight")
             old_img_source = img_source
@@ -108,11 +151,10 @@ def run(playwright: Playwright):
                     break
                 page.wait_for_timeout(3000)
 
-    # Summary
-    cursor = conn.cursor()
+    # Tong ket
     cursor.execute("SELECT COUNT(*) FROM posts")
     total_in_db = cursor.fetchone()[0]
-    print(f"Total: {total_in_db} images in DB")
+    print(f"Total: {total_in_db} images")
     conn.close()
 
 
