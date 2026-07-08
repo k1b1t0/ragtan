@@ -117,12 +117,9 @@ def clean_quote_from_raw_text(text: str) -> str:
 def process_ocr():
     """
     Ham chinh chay OCR cho tat ca cac anh chua duoc xu ly trong database.
+    Uu tien lam sach clean_alt neu co san de tang toc do va giam tai CPU/GPU.
+    Chi khoi tao va chay EasyOCR khi khong co clean_alt hoac clean_alt cho ra ket qua rong.
     """
-    logger.info("Dang khoi tao EasyOCR reader (tieng Viet & tieng Anh)...")
-    use_gpu = torch.cuda.is_available()
-    logger.info(f"Su dung GPU cho OCR: {use_gpu}")
-    reader = easyocr.Reader(["vi", "en"], gpu=use_gpu)
-
     if not os.path.exists(DB_PATH):
         logger.error(f"Khong tim thay database tai {DB_PATH}. Vui long chay crawler truoc.")
         return
@@ -145,41 +142,64 @@ def process_ocr():
 
     logger.info(f"Tim thay {len(pending_posts)} posts can xu ly.")
     
+    reader = None
     success_count = 0
+    
     for post_id, fbid, img_path, clean_alt in pending_posts:
         logger.info(f"Dang xu ly post ID: {post_id}, FBID: {fbid}...")
         
-        # Tu dong sua duong dan anh neu chua co hoac bi sai nhung file ton tai
-        if not img_path or not os.path.exists(img_path):
-            expected_path = os.path.join(IMAGE_DIR, f"{fbid}.jpg")
-            if os.path.exists(expected_path):
-                img_path = expected_path
-                cursor.execute("UPDATE posts SET image_path = ? WHERE id = ?", (img_path, post_id))
-                conn.commit()
-                logger.info(f"Da tu dong cap nhat lai image_path: {img_path}")
-            else:
-                logger.warning(f"Khong tim thay file anh tai {img_path or expected_path}. Bo qua post nay.")
-                cursor.execute("UPDATE posts SET status = 'missing_image' WHERE id = ?", (post_id,))
+        clean_ocr = ""
+        raw_ocr = ""
+        
+        # Buoc 1: Uu tien thu clean tu clean_alt co san cua FB
+        if clean_alt:
+            logger.info("Da tim thay clean_alt. Tien hanh lam sach va su dung...")
+            clean_ocr = clean_quote_from_raw_text(clean_alt)
+            if clean_ocr:
+                raw_ocr = "FB_ALT_USED"
+                logger.info(f"Lay thanh cong tu alt: {clean_ocr}")
+
+        # Buoc 2: Neu khong co clean_alt hoac alt sau khi clean ra rong, moi chay EasyOCR
+        if not clean_ocr:
+            # Tu dong sua duong dan anh neu file ton tai
+            if not img_path or not os.path.exists(img_path):
+                expected_path = os.path.join(IMAGE_DIR, f"{fbid}.jpg")
+                if os.path.exists(expected_path):
+                    img_path = expected_path
+                    cursor.execute("UPDATE posts SET image_path = ? WHERE id = ?", (img_path, post_id))
+                    conn.commit()
+                    logger.info(f"Da tu dong cap nhat lai image_path: {img_path}")
+                else:
+                    logger.warning(f"Khong tim thay file anh tai {img_path or expected_path}. Bo qua post nay.")
+                    cursor.execute("UPDATE posts SET status = 'missing_image' WHERE id = ?", (post_id,))
+                    conn.commit()
+                    continue
+
+            try:
+                # Khoi tao EasyOCR doc chu lay neu chua khoi tao
+                if reader is None:
+                    logger.info("Dang khoi tao EasyOCR reader (tieng Viet & tieng Anh)...")
+                    use_gpu = torch.cuda.is_available()
+                    logger.info(f"Su dung GPU cho OCR: {use_gpu}")
+                    reader = easyocr.Reader(["vi", "en"], gpu=use_gpu)
+
+                # Bat dau quet chu tren anh bang EasyOCR
+                ocr_results = reader.readtext(img_path, detail=0)
+                raw_ocr = " ".join(ocr_results)
+                logger.info(f"Raw OCR text: {raw_ocr}")
+                
+                # Lam sach va trich xuat cau quote tinh tuy
+                clean_ocr = clean_quote_from_raw_text(raw_ocr)
+                logger.info(f"Quote sau khi loc: {clean_ocr}")
+                
+            except Exception as e:
+                logger.exception(f"Loi khi chay OCR cho post {fbid}: {e}")
+                cursor.execute("UPDATE posts SET status = 'failed' WHERE id = ?", (post_id,))
                 conn.commit()
                 continue
 
-        try:
-            # Bat dau quet chu tren anh bang EasyOCR
-            ocr_results = reader.readtext(img_path, detail=0)
-            raw_ocr = " ".join(ocr_results)
-            logger.info(f"Raw OCR text: {raw_ocr}")
-            
-            # Lam sach va trich xuat cau quote tinh tuy
-            clean_ocr = clean_quote_from_raw_text(raw_ocr)
-            
-            # Neu tu local OCR ra rong, su dung phuong an fallback la clean tu FB Alt text
-            if not clean_ocr and clean_alt:
-                logger.info("Local OCR cho ra text rong. Dang lay tu FB alt de clean fallback...")
-                clean_ocr = clean_quote_from_raw_text(clean_alt)
-                
-            logger.info(f"Quote sau khi loc: {clean_ocr}")
-            
-            # Luu ket qua tro lai database va cap nhat status
+        # Luu ket qua vao database va cap nhat status
+        if clean_ocr:
             cursor.execute("""
                 UPDATE posts 
                 SET raw_ocr = ?, clean_ocr = ?, status = 'processed' 
@@ -187,10 +207,9 @@ def process_ocr():
             """, (raw_ocr, clean_ocr, post_id))
             conn.commit()
             success_count += 1
-            
-        except Exception as e:
-            logger.exception(f"Loi khi chay OCR cho post {fbid}: {e}")
-            cursor.execute("UPDATE posts SET status = 'failed' WHERE id = ?", (post_id,))
+        else:
+            logger.warning(f"Khong the trich xuat bat ky chu nao tu ca anh va alt cho post {fbid}.")
+            cursor.execute("UPDATE posts SET status = 'empty_result' WHERE id = ?", (post_id,))
             conn.commit()
 
     conn.close()
