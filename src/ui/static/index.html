@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="vi">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -7,10 +8,13 @@
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link
+        href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap"
+        rel="stylesheet">
     <!-- Stylesheet -->
     <link rel="stylesheet" href="/static/style.css">
 </head>
+
 <body>
 
     <div class="chat-app-container">
@@ -18,7 +22,7 @@
         <header class="chat-header">
             <div class="profile-section">
                 <div class="avatar-container">
-                    <img src="/static/avatar.png" alt="Trương Anh Ngọc" class="bot-avatar">
+                    <img src="/static/tan-avatar.jpg" alt="Trương Anh Ngọc" class="bot-avatar">
                     <div class="status-dot"></div>
                 </div>
                 <div class="profile-info">
@@ -38,7 +42,8 @@
         <!-- Chat Input Footer -->
         <footer class="chat-footer">
             <div class="input-wrapper">
-                <input type="text" class="chat-input" id="userInput" placeholder="Nhập tin nhắn..." onkeydown="if(event.key==='Enter') sendMessage()">
+                <input type="text" class="chat-input" id="userInput" placeholder="Nhập tin nhắn..."
+                    onkeydown="if(event.key==='Enter') sendMessage()">
             </div>
             <button class="btn-send" onclick="sendMessage()">Gửi</button>
         </footer>
@@ -52,4 +57,5 @@
     <!-- Chat Logic JS -->
     <script src="/static/chat.js"></script>
 </body>
+
 </html>
